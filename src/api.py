@@ -1,12 +1,8 @@
 import json
 import os
-import subprocess
-import sys
-import tempfile
 import time
-from pathlib import Path
 
-from fastapi import BackgroundTasks, FastAPI, HTTPException, Request
+from fastapi import FastAPI, HTTPException, Request
 from fastapi.openapi.utils import get_openapi
 from fastapi.responses import HTMLResponse, JSONResponse
 
@@ -14,10 +10,6 @@ from src.database import create_database
 from src.models import Base
 from src.store import SqliteStore
 
-PROJECT_ROOT = Path(__file__).resolve().parents[1]
-CLI_PATH = Path(__file__).resolve().parent / "md5_hasher.py"
-
-CLI_TIMEOUT_SECONDS = 30
 REPORT_WINDOW_SECONDS = 7 * 60
 API_PREFIX = "/service/api/v2/"
 JSON_CONTENT_TYPE = "text/json"
@@ -80,54 +72,6 @@ DOCS_HTML = (
     "</body>\n"
     "</html>\n"
 )
-
-
-def run_md5_cli(input_path):
-    with tempfile.TemporaryDirectory() as temp_dir:
-        output_path = Path(temp_dir) / "md5-result.txt"
-        command = [
-            sys.executable,
-            str(CLI_PATH),
-            str(input_path),
-            str(output_path),
-        ]
-
-        subprocess.run(
-            command,
-            cwd=PROJECT_ROOT,
-            capture_output=True,
-            text=True,
-            timeout=CLI_TIMEOUT_SECONDS,
-            check=True,
-        )
-
-        return output_path.read_text(encoding="utf-8").strip()
-
-
-def execute_message_task(store, message_uid, output_uid, input_path):
-    try:
-        response = run_md5_cli(input_path)
-        stage = STAGE_COMPLETED
-        failure = ""
-    except (
-        OSError,
-        subprocess.TimeoutExpired,
-        subprocess.CalledProcessError,
-    ) as error:
-        response = ""
-        stage = STAGE_FAILED
-        failure = str(error)
-
-    store.update_message(message_uid, {"stage": stage})
-
-    store.update_output(
-        output_uid,
-        {
-            "response": response,
-            "stage": stage,
-            "failure": failure,
-        },
-    )
 
 
 async def read_json_object(request):
@@ -254,7 +198,6 @@ def register_client_routes(app):
 def register_submit_message_route(app):
     @app.post("/service/api/v2/submit-message")
     async def submit_message(
-        background_tasks: BackgroundTasks,
         client: int,
         payload: str,
         tags: str = "",
@@ -273,9 +216,8 @@ def register_submit_message_route(app):
                 tags,
             )
 
-        return create_real_message(
-            app,
-            background_tasks,
+        return create_queued_message(
+            app.state.store,
             payload,
             client,
             tags,
@@ -376,16 +318,10 @@ def create_test_message(store, payload, client, tags):
     return message
 
 
-def create_real_message(
-    app,
-    background_tasks,
-    payload,
-    client,
-    tags,
-):
+def create_queued_message(store, payload, client, tags):
     launched = int(time.time())
 
-    message = app.state.store.add_message(
+    message = store.add_message(
         payload=payload,
         client=client,
         tags=tags,
@@ -393,19 +329,11 @@ def create_real_message(
         launched=launched,
     )
 
-    output = app.state.store.add_output(
+    store.add_output(
         message=message["uid"],
         response="",
         stage=STAGE_QUEUED,
         failure="",
-    )
-
-    background_tasks.add_task(
-        execute_message_task,
-        app.state.store,
-        message["uid"],
-        output["uid"],
-        payload,
     )
 
     return message

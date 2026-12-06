@@ -211,6 +211,42 @@ class SqliteStore:
         finally:
             session.close()
 
+    def get_next_queued_task(self):
+        session = self.session_factory()
+
+        try:
+            message = (
+                session.query(Message)
+                .filter(Message.stage == "queued")
+                .order_by(Message.uid)
+                .first()
+            )
+
+            if message is None:
+                return None
+
+            output = (
+                session.query(Output)
+                .filter(Output.message == message.uid)
+                .order_by(Output.uid)
+                .first()
+            )
+
+            if output is None:
+                return None
+
+            message.stage = "processing"
+            output.stage = "processing"
+            session.commit()
+
+            return {
+                "message_uid": message.uid,
+                "output_uid": output.uid,
+                "payload": message.payload,
+            }
+        finally:
+            session.close()
+
     def get_report(self, cutoff):
         session = self.session_factory()
 

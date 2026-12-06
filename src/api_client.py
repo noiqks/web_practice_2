@@ -191,3 +191,4 @@ class ApiClient:
             "/service/api/v2/collect-report",
             headers=headers,
         )
+
