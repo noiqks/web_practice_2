@@ -1,8 +1,15 @@
+import asyncio
 import json
 import os
 import time
 
-from fastapi import FastAPI, HTTPException, Request
+from fastapi import (
+    FastAPI,
+    HTTPException,
+    Request,
+    WebSocket,
+    WebSocketDisconnect,
+)
 from fastapi.openapi.utils import get_openapi
 from fastapi.responses import HTMLResponse, JSONResponse
 
@@ -19,6 +26,8 @@ STAGE_COMPLETED = "completed"
 STAGE_FAILED = "failed"
 STAGE_SKIPPED = "skipped"
 STAGE_QUEUED = "queued"
+TERMINAL_STAGES = {STAGE_COMPLETED, STAGE_FAILED, STAGE_SKIPPED}
+WEBSOCKET_POLL_INTERVAL = 0.25
 
 TEST_MODE_ENV = "MD5_TEST_MODE"
 TEST_MODE_ON = "1"
@@ -370,6 +379,68 @@ def register_collect_report_route(app):
         return app.state.store.get_report(cutoff)
 
 
+def get_websocket_status(store, message_uid):
+    message = store.get_message(message_uid)
+    if message is None:
+        return None
+
+    outputs = store.get_outputs(message_uid, {})
+    output = outputs[0] if outputs else None
+    stage = output["stage"] if output else message["stage"]
+    return {
+        "message": message_uid,
+        "stage": stage,
+        "response": output["response"] if output else "",
+        "failure": output["failure"] if output else "",
+    }
+
+
+async def message_status_websocket(websocket: WebSocket, message_uid: int):
+    language = websocket.headers.get("accept-language")
+    if language != REQUIRED_LANGUAGE:
+        await websocket.close(
+            code=1008,
+            reason="Accept-Language must be ru-RU",
+        )
+        return
+
+    await websocket.accept()
+    last_status = None
+
+    try:
+        while True:
+            status = get_websocket_status(
+                websocket.app.state.store,
+                message_uid,
+            )
+            if status is None:
+                await websocket.send_json({
+                    "message": message_uid,
+                    "error": "Message not found",
+                })
+                await websocket.close(code=4404)
+                return
+
+            if status != last_status:
+                await websocket.send_json(status)
+                last_status = status
+
+            if status["stage"] in TERMINAL_STAGES:
+                await websocket.close()
+                return
+
+            await asyncio.sleep(WEBSOCKET_POLL_INTERVAL)
+    except WebSocketDisconnect:
+        return
+
+
+def register_message_websocket_route(app):
+    app.add_api_websocket_route(
+        "/service/api/v2/ws/messages/{message_uid}",
+        message_status_websocket,
+    )
+
+
 def register_output_routes(app):
     register_collect_output_route(app)
     register_collect_report_route(app)
@@ -441,6 +512,7 @@ def create_app(
     register_client_routes(app)
     register_message_routes(app)
     register_output_routes(app)
+    register_message_websocket_route(app)
 
     app.openapi = lambda: custom_openapi(app)
 
