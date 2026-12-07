@@ -60,8 +60,7 @@ DOCS_HTML = (
     "            ],\n"
     '            layout: "BaseLayout",\n'
     "            requestInterceptor: (request) => {\n"
-    '                if (request.url.includes('
-    '"/service/api/v2/")) {\n'
+    '                if (request.url.includes("/service/api/v2/")) {\n'
     "                    request.headers = "
     "request.headers || {};\n"
     '                    request.headers["Accept-Language"] '
@@ -117,10 +116,7 @@ def register_middleware(app):
                 content={"detail": "Content-Type must be text/json"},
             )
 
-        if (
-            request.headers.get("accept-language")
-            != REQUIRED_LANGUAGE
-        ):
+        if request.headers.get("accept-language") != REQUIRED_LANGUAGE:
             return JSONResponse(
                 status_code=HTTP_NOT_ACCEPTABLE,
                 content={"detail": "Accept-Language must be ru-RU"},
@@ -414,10 +410,12 @@ async def message_status_websocket(websocket: WebSocket, message_uid: int):
                 message_uid,
             )
             if status is None:
-                await websocket.send_json({
-                    "message": message_uid,
-                    "error": "Message not found",
-                })
+                await websocket.send_json(
+                    {
+                        "message": message_uid,
+                        "error": "Message not found",
+                    }
+                )
                 await websocket.close(code=4404)
                 return
 
@@ -502,9 +500,7 @@ def create_app(
     app.state.store = SqliteStore(session_factory)
 
     if test_mode is None:
-        app.state.test_mode = (
-            os.getenv(TEST_MODE_ENV, "0") == TEST_MODE_ON
-        )
+        app.state.test_mode = os.getenv(TEST_MODE_ENV, "0") == TEST_MODE_ON
     else:
         app.state.test_mode = test_mode
 

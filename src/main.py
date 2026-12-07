@@ -5,6 +5,7 @@ import sys
 import uvicorn
 
 DEFAULT_INTERVAL_SECONDS = 5
+MIN_INTERVAL_SECONDS = 0
 
 
 def main():
@@ -18,12 +19,10 @@ def main():
     )
     args = parser.parse_args()
 
-    if args.interval <= 0:
+    if args.interval <= MIN_INTERVAL_SECONDS:
         parser.error("Интервал должен быть положительным числом")
 
-    worker = subprocess.Popen(
-        [sys.executable, "-m", "src.worker", str(args.interval)]
-    )
+    worker = subprocess.Popen([sys.executable, "-m", "src.worker", str(args.interval)])
 
     try:
         uvicorn.run(

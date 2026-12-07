@@ -31,13 +31,18 @@ ALLOWED_OUTPUT_FILTERS = {
     "cache_hit",
 }
 
+STAGE_FAILED = "failed"
+STAGE_COMPLETED = "completed"
+STAGE_SKIPPED = "skipped"
+ERROR_KEY = "error"
+FAILURE_KEY = "failure"
+RESPONSE_KEY = "response"
+UID_KEY = "uid"
+STAGE_KEY = "stage"
+
 
 def _compact(values):
-    return {
-        key: value
-        for key, value in values.items()
-        if value is not None
-    }
+    return {key: value for key, value in values.items() if value is not None}
 
 
 def _validate_filters(filters, allowed):
@@ -46,31 +51,68 @@ def _validate_filters(filters, allowed):
         raise TypeError(f"Unknown filters: {sorted(unknown)}")
 
 
+def _build_headers(method):
+    headers = {"Accept-Language": REQUIRED_LANGUAGE}
+    if method in BODY_METHODS:
+        headers["Content-Type"] = JSON_CONTENT_TYPE
+    return headers
+
+
+def _check_message_status(status, message_uid):
+    if ERROR_KEY in status:
+        raise RuntimeError(status[ERROR_KEY])
+    stage = status[STAGE_KEY]
+    if stage == STAGE_FAILED:
+        raise RuntimeError(status.get(FAILURE_KEY) or "MD5 task failed")
+    if stage == STAGE_COMPLETED:
+        return status[RESPONSE_KEY]
+    if stage == STAGE_SKIPPED:
+        raise RuntimeError("Task was skipped in test mode")
+    return None
+
+
+async def _recv_with_deadline(websocket, deadline, message_uid, timeout):
+    remaining = deadline - asyncio.get_running_loop().time()
+    if remaining <= 0:
+        raise TimeoutError(f"Task {message_uid} did not finish in {timeout} seconds")
+    try:
+        return await asyncio.wait_for(
+            websocket.recv(),
+            timeout=remaining,
+        )
+    except TimeoutError as error:
+        raise TimeoutError(
+            f"Task {message_uid} did not finish in {timeout} seconds"
+        ) from error
+
+
 async def _create_async_message(base_url, client, payload, tags):
-    headers = {
-        "Accept-Language": REQUIRED_LANGUAGE,
-        "Content-Type": JSON_CONTENT_TYPE,
-    }
-    async with httpx.AsyncClient(timeout=DEFAULT_TIMEOUT) as session:
+    headers = _build_headers("POST")
+    async with httpx.AsyncClient(
+        timeout=DEFAULT_TIMEOUT,
+        trust_env=False,
+    ) as session:
         response = await session.post(
             base_url + "/service/api/v2/submit-message",
             params={"client": client, "payload": payload, "tags": tags},
             headers=headers,
         )
         response.raise_for_status()
-        return response.json()["uid"]
+        return response.json()[UID_KEY]
 
 
 def _message_websocket_url(base_url, message_uid):
     parsed_url = urlsplit(base_url)
     scheme = "wss" if parsed_url.scheme == "https" else "ws"
-    return urlunsplit((
-        scheme,
-        parsed_url.netloc,
-        f"/service/api/v2/ws/messages/{message_uid}",
-        "",
-        "",
-    ))
+    return urlunsplit(
+        (
+            scheme,
+            parsed_url.netloc,
+            f"/service/api/v2/ws/messages/{message_uid}",
+            "",
+            "",
+        )
+    )
 
 
 async def _wait_for_message(websocket_url, message_uid, timeout):
@@ -82,54 +124,27 @@ async def _wait_for_message(websocket_url, message_uid, timeout):
         open_timeout=DEFAULT_TIMEOUT,
     ) as websocket:
         while True:
-            try:
-                remaining = deadline - asyncio.get_running_loop().time()
-                if remaining <= 0:
-                    raise TimeoutError
-                raw_status = await asyncio.wait_for(
-                    websocket.recv(),
-                    timeout=remaining,
-                )
-            except TimeoutError as error:
-                raise TimeoutError(
-                    f"Task {message_uid} did not finish in {timeout} seconds"
-                ) from error
-
+            raw_status = await _recv_with_deadline(
+                websocket,
+                deadline,
+                message_uid,
+                timeout,
+            )
             status = json.loads(raw_status)
-            if "error" in status:
-                raise RuntimeError(status["error"])
-            if status["stage"] == "failed":
-                raise RuntimeError(
-                    status.get("failure") or "MD5 task failed"
-                )
-            if status["stage"] == "completed":
-                return status["response"]
-            if status["stage"] == "skipped":
-                raise RuntimeError("Task was skipped in test mode")
+            result = _check_message_status(status, message_uid)
+            if result is not None:
+                return result
 
 
 class ApiClient:
-    def __init__(
-        self,
-        base_url=DEFAULT_BASE_URL,
-        transport=None,
-    ):
+    def __init__(self, base_url=DEFAULT_BASE_URL, transport=None):
         self.base_url = base_url.rstrip("/")
         self.transport = transport
         self.session = requests.Session()
 
-    def _request(
-        self,
-        method,
-        route,
-        params=None,
-        body=None,
-        headers=None,
-    ):
+    def _request(self, method, route, params=None, body=None, headers=None):
         if headers is None:
-            request_headers = {"Accept-Language": REQUIRED_LANGUAGE}
-            if method in BODY_METHODS:
-                request_headers["Content-Type"] = JSON_CONTENT_TYPE
+            request_headers = _build_headers(method)
         else:
             request_headers = headers
 
@@ -167,10 +182,7 @@ class ApiClient:
             headers=headers,
         )
 
-    def get_service_api_v2_collect_client(
-        self,
-        **filters,
-    ):
+    def get_service_api_v2_collect_client(self, **filters):
         headers = filters.pop("headers", None)
         params = _compact(filters)
         return self._request(
@@ -180,12 +192,7 @@ class ApiClient:
             headers=headers,
         )
 
-    def put_service_api_v2_adjust_client(
-        self,
-        uid,
-        body,
-        headers=None,
-    ):
+    def put_service_api_v2_adjust_client(self, uid, body, headers=None):
         return self._request(
             "PUT",
             f"/service/api/v2/adjust-client/{uid}",
@@ -234,11 +241,7 @@ class ApiClient:
             timeout,
         )
 
-    def get_service_api_v2_collect_message(
-        self,
-        client,
-        **filters,
-    ):
+    def get_service_api_v2_collect_message(self, client, **filters):
         headers = filters.pop("headers", None)
         _validate_filters(filters, ALLOWED_MESSAGE_FILTERS)
         return self._request(
@@ -248,12 +251,7 @@ class ApiClient:
             headers=headers,
         )
 
-    def put_service_api_v2_adjust_message(
-        self,
-        uid,
-        body,
-        headers=None,
-    ):
+    def put_service_api_v2_adjust_message(self, uid, body, headers=None):
         return self._request(
             "PUT",
             f"/service/api/v2/adjust-message/{uid}",
@@ -261,11 +259,7 @@ class ApiClient:
             headers=headers,
         )
 
-    def get_service_api_v2_collect_output(
-        self,
-        message,
-        **filters,
-    ):
+    def get_service_api_v2_collect_output(self, message, **filters):
         headers = filters.pop("headers", None)
         _validate_filters(filters, ALLOWED_OUTPUT_FILTERS)
         return self._request(

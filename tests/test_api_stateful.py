@@ -26,6 +26,7 @@ MAX_EXAMPLES = 5
 STATEFUL_STEP_COUNT = 30
 
 INITIAL_CACHE_HIT = 0
+EXPECTED_SINGLE_RESULT = 1
 TEST_RESPONSE = "Task not executed in test mode"
 
 MISSING_UID = 999999
@@ -55,12 +56,12 @@ class ApiStateMachine(RuleBasedStateMachine):
     def _first_client_uid(self):
         if not self.model["clients"]:
             return None
-        return list(self.model["clients"].keys())[0]
+        return next(iter(self.model["clients"]))
 
     def _first_message_uid(self):
         if not self.model["messages"]:
             return None
-        return list(self.model["messages"].keys())[0]
+        return next(iter(self.model["messages"]))
 
     @rule(
         platform=st.text(alphabet="abc", min_size=1, max_size=5),
@@ -151,9 +152,7 @@ class ApiStateMachine(RuleBasedStateMachine):
         message = response.json()
         self.model["messages"][message["uid"]] = message
 
-        outputs_response = self.api.get_service_api_v2_collect_output(
-            message["uid"]
-        )
+        outputs_response = self.api.get_service_api_v2_collect_output(message["uid"])
         assert outputs_response.status_code == HTTP_OK
         actual_output = outputs_response.json()[0]
 
@@ -302,7 +301,7 @@ class ApiStateMachine(RuleBasedStateMachine):
     def collect_output_by_existing_output(self):
         if not self.model["outputs"]:
             return
-        out_uid = list(self.model["outputs"].keys())[0]
+        out_uid = next(iter(self.model["outputs"]))
         expected = self.model["outputs"][out_uid]
         response = self.api.get_service_api_v2_collect_output(
             expected["message"],
@@ -314,7 +313,7 @@ class ApiStateMachine(RuleBasedStateMachine):
             cache_hit=expected["cache_hit"],
         )
         assert response.status_code == HTTP_OK
-        assert len(response.json()) == 1
+        assert len(response.json()) == EXPECTED_SINGLE_RESULT
 
     @rule()
     def collect_client_with_filters(self):
@@ -329,7 +328,7 @@ class ApiStateMachine(RuleBasedStateMachine):
             user_agent=expected["user_agent"],
         )
         assert response.status_code == HTTP_OK
-        assert len(response.json()) == 1
+        assert len(response.json()) == EXPECTED_SINGLE_RESULT
 
     @rule()
     def collect_message_with_filters(self):
@@ -347,7 +346,7 @@ class ApiStateMachine(RuleBasedStateMachine):
             launched=expected["launched"],
         )
         assert response.status_code == HTTP_OK
-        assert len(response.json()) == 1
+        assert len(response.json()) == EXPECTED_SINGLE_RESULT
 
     @invariant()
     def check_clients_match_model(self):
@@ -367,16 +366,12 @@ class ApiStateMachine(RuleBasedStateMachine):
     @invariant()
     def check_messages_and_outputs_match_model(self):
         for client_uid in self.model["clients"]:
-            response = self.api.get_service_api_v2_collect_message(
-                client_uid
-            )
+            response = self.api.get_service_api_v2_collect_message(client_uid)
             assert response.status_code == HTTP_OK
             actual_messages = response.json()
 
             expected_msg_count = sum(
-                1
-                for m in self.model["messages"].values()
-                if m["client"] == client_uid
+                1 for m in self.model["messages"].values() if m["client"] == client_uid
             )
             assert len(actual_messages) == expected_msg_count
 
@@ -387,12 +382,10 @@ class ApiStateMachine(RuleBasedStateMachine):
                 assert msg["payload"] == expected["payload"]
                 assert msg["tags"] == expected["tags"]
 
-                out_response = (
-                    self.api.get_service_api_v2_collect_output(uid)
-                )
+                out_response = self.api.get_service_api_v2_collect_output(uid)
                 assert out_response.status_code == HTTP_OK
                 actual_outputs = out_response.json()
-                assert len(actual_outputs) == 1
+                assert len(actual_outputs) == EXPECTED_SINGLE_RESULT
 
                 out = actual_outputs[0]
                 out_uid = out["uid"]

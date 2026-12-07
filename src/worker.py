@@ -14,6 +14,7 @@ CLI_PATH = Path(__file__).resolve().parent / "md5_hasher.py"
 DATABASE_URL = "sqlite:///md5_tasks.db"
 CLI_TIMEOUT_SECONDS = 30
 DEFAULT_INTERVAL_SECONDS = 5
+MIN_INTERVAL_SECONDS = 0
 STAGE_COMPLETED = "completed"
 STAGE_FAILED = "failed"
 
@@ -103,9 +104,7 @@ def run_worker(interval, database_url=DATABASE_URL):
 
 
 def main():
-    parser = argparse.ArgumentParser(
-        description="MD5 background task worker"
-    )
+    parser = argparse.ArgumentParser(description="MD5 background task worker")
     parser.add_argument(
         "interval",
         type=int,
@@ -115,7 +114,7 @@ def main():
     )
     args = parser.parse_args()
 
-    if args.interval <= 0:
+    if args.interval <= MIN_INTERVAL_SECONDS:
         parser.error("Интервал должен быть положительным числом")
 
     run_worker(args.interval)
