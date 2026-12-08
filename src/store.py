@@ -33,14 +33,9 @@ class SqliteStore:
 
             for field, value in filters.items():
                 if value is not None:
-                    query = query.filter(
-                        getattr(Client, field) == value
-                    )
+                    query = query.filter(getattr(Client, field) == value)
 
-            return [
-                self.client_to_dict(client)
-                for client in query.all()
-            ]
+            return [self.client_to_dict(client) for client in query.all()]
         finally:
             session.close()
 
@@ -98,20 +93,13 @@ class SqliteStore:
         session = self.session_factory()
 
         try:
-            query = session.query(Message).filter(
-                Message.client == client_uid
-            )
+            query = session.query(Message).filter(Message.client == client_uid)
 
             for field, value in filters.items():
                 if value is not None:
-                    query = query.filter(
-                        getattr(Message, field) == value
-                    )
+                    query = query.filter(getattr(Message, field) == value)
 
-            return [
-                self.message_to_dict(message)
-                for message in query.all()
-            ]
+            return [self.message_to_dict(message) for message in query.all()]
         finally:
             session.close()
 
@@ -176,20 +164,13 @@ class SqliteStore:
         session = self.session_factory()
 
         try:
-            query = session.query(Output).filter(
-                Output.message == message_uid
-            )
+            query = session.query(Output).filter(Output.message == message_uid)
 
             for field, value in filters.items():
                 if value is not None:
-                    query = query.filter(
-                        getattr(Output, field) == value
-                    )
+                    query = query.filter(getattr(Output, field) == value)
 
-            return [
-                self.output_to_dict(output)
-                for output in query.all()
-            ]
+            return [self.output_to_dict(output) for output in query.all()]
         finally:
             session.close()
 

@@ -58,7 +58,7 @@ def _build_headers(method):
     return headers
 
 
-def _check_message_status(status, message_uid):
+def _check_message_status(status):
     if ERROR_KEY in status:
         raise RuntimeError(status[ERROR_KEY])
     stage = status[STAGE_KEY]
@@ -131,7 +131,7 @@ async def _wait_for_message(websocket_url, message_uid, timeout):
                 timeout,
             )
             status = json.loads(raw_status)
-            result = _check_message_status(status, message_uid)
+            result = _check_message_status(status)
             if result is not None:
                 return result
 

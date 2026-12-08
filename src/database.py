@@ -14,5 +14,3 @@ def create_database(database_url):
     engine = create_engine(database_url, **engine_kwargs)
     session_factory = sessionmaker(bind=engine)
     return engine, session_factory
-
-
